@@ -1,0 +1,93 @@
+require('dotenv').config(); // Load environment variables
+const express = require('express');
+const ytdl = require('ytdl-core');
+const axios = require('axios');
+const cors = require('cors');
+
+const app = express();
+const port = process.env.PORT || 3000;
+
+//  CORS setup for localhost + Netlify frontend
+const corsOptions = {
+  origin: ['http://localhost:5500', 'https://music-mp3-downloader.netlify.app'],
+  optionsSuccessStatus: 200,
+};
+app.use(cors(corsOptions));
+
+//  YouTube API key from .env
+const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
+console.log('Loaded YOUTUBE_API_KEY:', !!YOUTUBE_API_KEY);
+
+// search endpoint
+app.get('/search', async (req, res) => {
+  const query = req.query.q;
+  if (!query) {
+    return res.status(400).json({ error: 'Missing search query parameter q' });
+  }
+
+  try {
+    const response = await axios.get('https://www.googleapis.com/youtube/v3/search', {
+      params: {
+        part: 'snippet',
+        q: query,
+        key: YOUTUBE_API_KEY,
+        maxResults: 10,
+        type: 'video',
+        videoCategoryId: '10', // Music
+      },
+    });
+
+    const results = response.data.items.map(item => ({
+      videoId: item.id.videoId,
+      title: item.snippet.title,
+      thumbnail: item.snippet.thumbnails.default.url,
+    }));
+
+    res.json(results);
+  } catch (error) {
+    if (error.response) {
+      console.error('YouTube API error:', error.response.data);
+    } else {
+      console.error('Error fetching YouTube data:', error.message);
+    }
+    res.status(500).json({ error: 'Unable to fetch search results. Please try again later.' });
+  }
+});
+
+// download endpoint
+app.get('/download', async (req, res) => {
+  const videoId = req.query.id;
+  const stream = req.query.stream === 'true';
+
+  if (!videoId) {
+    return res.status(400).json({ error: 'Missing video id parameter' });
+  }
+
+  const url = `https://www.youtube.com/watch?v=${videoId}`; // CORRECT URL
+
+  try {
+    const info = await ytdl.getInfo(url);
+    const format = ytdl.chooseFormat(info.formats, { filter: 'audioonly', quality: 'highestaudio' });
+
+    if (!format) {
+      return res.status(404).json({ error: 'No suitable audio format found' });
+    }
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+
+    if (!stream) {
+      const safeTitle = info.videoDetails.title.replace(/[^a-z0-9]/gi, '_');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp3"`);
+    }
+
+    ytdl(url, { format }).pipe(res);
+  } catch (error) {
+    console.error('Error downloading audio:', error.message);
+    res.status(500).json({ error: 'Unable to download the audio. Please try again later.' });
+  }
+});
+
+// Start server
+app.listen(port, () => {
+  console.log(`Music downloader backend is running at http://localhost:${port}`);
+});
